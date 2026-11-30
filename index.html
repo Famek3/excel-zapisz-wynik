@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zapisz wynik</title>
+<title>GTA – Zapisz wynik</title>
 
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 
@@ -13,13 +13,35 @@ body {
     padding: 20px;
     color: #333;
 }
+
 h2 {
     color: #217346;
 }
+
+button {
+    width: 100%;
+    padding: 13px;
+    margin: 7px 0;
+    border: none;
+    border-radius: 6px;
+    color: white;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+#start {
+    background: #217346;
+}
+
+#stop {
+    background: #c62828;
+}
+
 #status {
     margin-top: 15px;
     padding: 12px;
-    background: #e8f5e9;
+    background: #eee;
     border-radius: 5px;
 }
 </style>
@@ -27,41 +49,63 @@ h2 {
 
 <body>
 
-<h2>Excel – Zapisz wynik</h2>
+<h2>GTA – Zapisz wynik</h2>
 
-<p>Automatyczny zapis historii wyników.</p>
+<button id="start" disabled>▶ START</button>
+<button id="stop" disabled>■ STOP</button>
 
 <div id="status">Uruchamianie dodatku...</div>
 
 <script>
 
 let processing = false;
+let enabled = false;
+let gtaSheet = null;
+
+const status = document.getElementById("status");
+const startButton = document.getElementById("start");
+const stopButton = document.getElementById("stop");
+
+startButton.addEventListener("click", function() {
+    enabled = true;
+    status.innerText = "🟢 START – automatyczny zapis aktywny.";
+});
+
+stopButton.addEventListener("click", function() {
+    enabled = false;
+    status.innerText = "🔴 STOP – automatyczny zapis wyłączony.";
+});
 
 Office.onReady(async function(info) {
 
     if (info.host !== Office.HostType.Excel) {
-        document.getElementById("status").innerText =
-            "Otwórz dodatek w Excelu.";
+        status.innerText = "Otwórz dodatek w Excel Online.";
         return;
     }
 
     try {
+
         await Excel.run(async function(context) {
 
-            const sheet =
-                context.workbook.worksheets.getActiveWorksheet();
+            gtaSheet = context.workbook.worksheets.getItem("GTA");
 
-            sheet.onChanged.add(handleChange);
+            gtaSheet.onChanged.add(handleChange);
 
             await context.sync();
 
         });
 
-        document.getElementById("status").innerText =
-            "Gotowe! Wpisz wynik w B6 i zatwierdź Enterem.";
+        startButton.disabled = false;
+        stopButton.disabled = false;
+
+        status.innerText =
+            "🔴 STOP – kliknij START, aby rozpocząć zapisywanie.";
 
     } catch(error) {
-        showError(error);
+
+        status.innerText =
+            "Błąd: " + error.message;
+
     }
 
 });
@@ -69,16 +113,15 @@ Office.onReady(async function(info) {
 
 async function handleChange(event) {
 
-    if (processing) return;
+    if (!enabled || processing) return;
 
-    // Reagujemy wyłącznie na komórkę B6.
     const address = event.address
         .replace(/\$/g, "")
         .split("!")
         .pop()
         .toUpperCase();
 
-    if (address !== "B6") return;
+    if (address !== "B5") return;
 
     processing = true;
 
@@ -87,103 +130,85 @@ async function handleChange(event) {
         await Excel.run(async function(context) {
 
             const sheet =
-                context.workbook.worksheets.getActiveWorksheet();
+                context.workbook.worksheets.getItem("GTA");
 
-            const input = sheet.getRange("B6");
+            const input = sheet.getRange("B5");
+
+            const stats = sheet.getRange("B2:B3");
 
             input.load("values");
+            stats.load("values");
 
             await context.sync();
 
             const result = input.values[0][0];
 
-            // Puste pole lub niepoprawny wynik.
             if (result === "" || result === null) return;
 
-            if (typeof result !== "number" || !Number.isFinite(result)) {
-                document.getElementById("status").innerText =
-                    "Wpisz poprawną liczbę w B6.";
+            if (typeof result !== "number" ||
+                !Number.isFinite(result)) {
+
+                status.innerText =
+                    "Wpisz poprawną liczbę w B5.";
+
                 return;
             }
 
-            // Wstawienie nowego miejsca na początku historii.
-            sheet.getRange("B7").insert(
+            // Pobranie dotychczasowych statystyk.
+            const highest = stats.values[0][0];
+            const lowest = stats.values[1][0];
+
+            // Przesunięcie historii w dół.
+            sheet.getRange("B6").insert(
                 Excel.InsertShiftDirection.down
             );
 
             await context.sync();
 
-            // Nowy wynik na samej górze.
-            sheet.getRange("B7").values = [[result]];
+            // Nowy wynik na początku historii.
+            sheet.getRange("B6").values = [[result]];
 
-            // Aktualizacja obecnej wartości.
-            sheet.getRange("B4").values = [[result]];
+            // Aktualizacja najwyższego wyniku.
+            sheet.getRange("B2").values = [[
+                typeof highest === "number"
+                    ? Math.max(highest, result)
+                    : result
+            ]];
+
+            // Aktualizacja najniższego wyniku.
+            sheet.getRange("B3").values = [[
+                typeof lowest === "number"
+                    ? Math.min(lowest, result)
+                    : result
+            ]];
 
             // Wyczyszczenie pola wpisywania.
-            sheet.getRange("B6").clear(
+            sheet.getRange("B5").clear(
                 Excel.ClearApplyTo.contents
             );
 
-            await context.sync();
-
-            // Pobranie historii.
-            const used = sheet.getRange("B:B").getUsedRange(true);
-
-            used.load(["values", "rowIndex"]);
-
-            await context.sync();
-
-            const start = Math.max(0, 6 - used.rowIndex);
-
-            const history = used.values
-                .slice(start)
-                .flat()
-                .filter(v =>
-                    typeof v === "number" &&
-                    Number.isFinite(v)
-                );
-
-            if (history.length > 0) {
-
-                sheet.getRange("B2").values = [[
-                    Math.max(...history)
-                ]];
-
-                sheet.getRange("B3").values = [[
-                    Math.min(...history)
-                ]];
-
-            }
-
-            // Powrót kursorem do pola wpisywania.
-            sheet.getRange("B6").select();
+            // Powrót kursorem do B5.
+            sheet.getRange("B5").select();
 
             await context.sync();
 
         });
 
-        document.getElementById("status").innerText =
-            "Wynik " + result + " zapisany pomyślnie.";
+        status.innerText =
+            "🟢 Zapisano wynik: " + result;
 
     } catch(error) {
 
-        showError(error);
+        status.innerText =
+            "Błąd zapisu: " + error.message;
+
+        console.error(error);
 
     } finally {
 
         processing = false;
 
     }
-
-}
-
-
-function showError(error) {
-
-    document.getElementById("status").innerText =
-        "Błąd: " + error.message;
-
-    console.error(error);
 
 }
 
