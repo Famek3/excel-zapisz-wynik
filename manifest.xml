@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp
+xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+xsi:type="TaskPaneApp">
+
+<Id>8f65e2d1-7b42-4a63-9c31-5f2d8e6a1234</Id>
+<Version>1.0.0.0</Version>
+<ProviderName>Famek3</ProviderName>
+<DefaultLocale>pl-PL</DefaultLocale>
+
+<DisplayName DefaultValue="Zapisz wynik"/>
+<Description DefaultValue="Dodatek do zapisywania wyników z Excela."/>
+
+<IconUrl DefaultValue="https://Famek3.github.io/excel-zapisz-wynik/icon.png"/>
+<HighResolutionIconUrl DefaultValue="https://Famek3.github.io/excel-zapisz-wynik/icon.png"/>
+
+<SupportUrl DefaultValue="https://github.com/Famek3/excel-zapisz-wynik"/>
+
+<AppDomains>
+<AppDomain>https://Famek3.github.io</AppDomain>
+</AppDomains>
+
+<Hosts>
+<Host Name="Workbook"/>
+</Hosts>
+
+<DefaultSettings>
+<SourceLocation DefaultValue="https://Famek3.github.io/excel-zapisz-wynik/index.html"/>
+</DefaultSettings>
+
+<Permissions>ReadWriteDocument</Permissions>
+
+</OfficeApp>
