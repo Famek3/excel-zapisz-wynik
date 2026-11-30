@@ -1,68 +1,192 @@
-  <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Excel – Zapisz wynik</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zapisz wynik</title>
+
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+
 <style>
 body {
     font-family: Arial, sans-serif;
     padding: 20px;
-    background: #f5f7f5;
+    color: #333;
 }
 h2 {
     color: #217346;
 }
-button {
-    background: #217346;
-    color: white;
-    border: none;
-    padding: 12px 20px;
-    border-radius: 5px;
-    cursor: pointer;
-}
-button:hover {
-    background: #185c37;
-}
 #status {
     margin-top: 15px;
+    padding: 12px;
+    background: #e8f5e9;
+    border-radius: 5px;
 }
 </style>
 </head>
+
 <body>
 
 <h2>Excel – Zapisz wynik</h2>
 
-<p>Dodatek do zapisywania wyników z arkusza Excel.</p>
+<p>Automatyczny zapis historii wyników.</p>
 
-<button onclick="zapiszWynik()">Zapisz wynik</button>
-
-<div id="status"></div>
+<div id="status">Uruchamianie dodatku...</div>
 
 <script>
-Office.onReady(() => {
-    document.getElementById("status").innerText =
-        "Dodatek jest gotowy.";
-});
 
-async function zapiszWynik() {
+let processing = false;
+
+Office.onReady(async function(info) {
+
+    if (info.host !== Office.HostType.Excel) {
+        document.getElementById("status").innerText =
+            "Otwórz dodatek w Excelu.";
+        return;
+    }
+
     try {
-        await Excel.run(async (context) => {
-            const range = context.workbook.getSelectedRange();
-            range.load("values");
+        await Excel.run(async function(context) {
+
+            const sheet =
+                context.workbook.worksheets.getActiveWorksheet();
+
+            sheet.onChanged.add(handleChange);
+
             await context.sync();
 
-            const dane = range.values;
-
-            document.getElementById("status").innerText =
-                "Odczytane dane: " + JSON.stringify(dane);
         });
-    } catch (error) {
+
         document.getElementById("status").innerText =
-            "Błąd: " + error.message;
+            "Gotowe! Wpisz wynik w B6 i zatwierdź Enterem.";
+
+    } catch(error) {
+        showError(error);
     }
+
+});
+
+
+async function handleChange(event) {
+
+    if (processing) return;
+
+    // Reagujemy wyłącznie na komórkę B6.
+    const address = event.address
+        .replace(/\$/g, "")
+        .split("!")
+        .pop()
+        .toUpperCase();
+
+    if (address !== "B6") return;
+
+    processing = true;
+
+    try {
+
+        await Excel.run(async function(context) {
+
+            const sheet =
+                context.workbook.worksheets.getActiveWorksheet();
+
+            const input = sheet.getRange("B6");
+
+            input.load("values");
+
+            await context.sync();
+
+            const result = input.values[0][0];
+
+            // Puste pole lub niepoprawny wynik.
+            if (result === "" || result === null) return;
+
+            if (typeof result !== "number" || !Number.isFinite(result)) {
+                document.getElementById("status").innerText =
+                    "Wpisz poprawną liczbę w B6.";
+                return;
+            }
+
+            // Wstawienie nowego miejsca na początku historii.
+            sheet.getRange("B7").insert(
+                Excel.InsertShiftDirection.down
+            );
+
+            await context.sync();
+
+            // Nowy wynik na samej górze.
+            sheet.getRange("B7").values = [[result]];
+
+            // Aktualizacja obecnej wartości.
+            sheet.getRange("B4").values = [[result]];
+
+            // Wyczyszczenie pola wpisywania.
+            sheet.getRange("B6").clear(
+                Excel.ClearApplyTo.contents
+            );
+
+            await context.sync();
+
+            // Pobranie historii.
+            const used = sheet.getRange("B:B").getUsedRange(true);
+
+            used.load(["values", "rowIndex"]);
+
+            await context.sync();
+
+            const start = Math.max(0, 6 - used.rowIndex);
+
+            const history = used.values
+                .slice(start)
+                .flat()
+                .filter(v =>
+                    typeof v === "number" &&
+                    Number.isFinite(v)
+                );
+
+            if (history.length > 0) {
+
+                sheet.getRange("B2").values = [[
+                    Math.max(...history)
+                ]];
+
+                sheet.getRange("B3").values = [[
+                    Math.min(...history)
+                ]];
+
+            }
+
+            // Powrót kursorem do pola wpisywania.
+            sheet.getRange("B6").select();
+
+            await context.sync();
+
+        });
+
+        document.getElementById("status").innerText =
+            "Wynik " + result + " zapisany pomyślnie.";
+
+    } catch(error) {
+
+        showError(error);
+
+    } finally {
+
+        processing = false;
+
+    }
+
 }
+
+
+function showError(error) {
+
+    document.getElementById("status").innerText =
+        "Błąd: " + error.message;
+
+    console.error(error);
+
+}
+
 </script>
 
 </body>
