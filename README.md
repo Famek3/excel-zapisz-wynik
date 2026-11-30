@@ -1,0 +1,1 @@
+# excel-zapisz-wynik
