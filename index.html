@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+
 <title>GTA – Zapisz wynik</title>
 
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
@@ -30,6 +31,11 @@ button {
     cursor: pointer;
 }
 
+button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 #start {
     background: #217346;
 }
@@ -38,11 +44,16 @@ button {
     background: #c62828;
 }
 
+#undo {
+    background: #1565c0;
+}
+
 #status {
     margin-top: 15px;
     padding: 12px;
     background: #eee;
     border-radius: 5px;
+    line-height: 1.5;
 }
 </style>
 </head>
@@ -53,33 +64,51 @@ button {
 
 <button id="start" disabled>▶ START</button>
 <button id="stop" disabled>■ STOP</button>
+<button id="undo" disabled>↩ COFNIJ OSTATNI ZAPIS</button>
 
 <div id="status">Uruchamianie dodatku...</div>
 
 <script>
 
-let processing = false;
 let enabled = false;
+let processing = false;
 let gtaSheet = null;
 
 const status = document.getElementById("status");
 const startButton = document.getElementById("start");
 const stopButton = document.getElementById("stop");
+const undoButton = document.getElementById("undo");
+
+const HISTORY_SHEET = "_GTA_UNDO";
+const MAX_HISTORY = 100;
 
 startButton.addEventListener("click", function() {
+
     enabled = true;
-    status.innerText = "🟢 START – automatyczny zapis aktywny.";
+
+    status.innerText =
+        "🟢 START – automatyczny zapis aktywny.";
+
 });
 
 stopButton.addEventListener("click", function() {
+
     enabled = false;
-    status.innerText = "🔴 STOP – automatyczny zapis wyłączony.";
+
+    status.innerText =
+        "🔴 STOP – automatyczny zapis wyłączony.";
+
 });
+
+undoButton.addEventListener("click", undoLastAction);
+
 
 Office.onReady(async function(info) {
 
     if (info.host !== Office.HostType.Excel) {
+
         status.innerText = "Otwórz dodatek w Excel Online.";
+
         return;
     }
 
@@ -87,7 +116,29 @@ Office.onReady(async function(info) {
 
         await Excel.run(async function(context) {
 
-            gtaSheet = context.workbook.worksheets.getItem("GTA");
+            const workbook = context.workbook;
+
+            gtaSheet = workbook.worksheets.getItem("GTA");
+
+            let historySheet =
+                workbook.worksheets.getItemOrNullObject(HISTORY_SHEET);
+
+            await context.sync();
+
+            if (historySheet.isNullObject) {
+
+                historySheet =
+                    workbook.worksheets.add(HISTORY_SHEET);
+
+                historySheet.visibility =
+                    Excel.SheetVisibility.veryHidden;
+
+                historySheet.getRange("A1").values =
+                    [["GTA_UNDO_HISTORY"]];
+
+                await context.sync();
+
+            }
 
             gtaSheet.onChanged.add(handleChange);
 
@@ -97,14 +148,14 @@ Office.onReady(async function(info) {
 
         startButton.disabled = false;
         stopButton.disabled = false;
+        undoButton.disabled = false;
 
         status.innerText =
-            "🔴 STOP – kliknij START, aby rozpocząć zapisywanie.";
+            "🔴 STOP – kliknij START, aby rozpocząć.";
 
     } catch(error) {
 
-        status.innerText =
-            "Błąd: " + error.message;
+        status.innerText = "Błąd: " + error.message;
 
     }
 
@@ -115,13 +166,19 @@ async function handleChange(event) {
 
     if (!enabled || processing) return;
 
+    if (!event.address) return;
+
     const address = event.address
         .replace(/\$/g, "")
         .split("!")
         .pop()
         .toUpperCase();
 
-    if (address !== "B5") return;
+    const match = address.match(/^([A-Z]+)5$/);
+
+    if (!match) return;
+
+    const column = match[1];
 
     processing = true;
 
@@ -132,12 +189,15 @@ async function handleChange(event) {
             const sheet =
                 context.workbook.worksheets.getItem("GTA");
 
-            const input = sheet.getRange("B5");
+            const input = sheet.getRange(column + "5");
 
-            const stats = sheet.getRange("B2:B3");
+            const stats = sheet.getRange(column + "2:" + column + "3");
+
+            const history = sheet.getRange(column + "6:" + column + "1000");
 
             input.load("values");
             stats.load("values");
+            history.load("values");
 
             await context.sync();
 
@@ -149,58 +209,258 @@ async function handleChange(event) {
                 !Number.isFinite(result)) {
 
                 status.innerText =
-                    "Wpisz poprawną liczbę w B5.";
+                    "Wpisz poprawną liczbę w " + column + "5.";
 
                 return;
             }
 
-            // Pobranie dotychczasowych statystyk.
-            const highest = stats.values[0][0];
-            const lowest = stats.values[1][0];
+            const historySheet =
+                context.workbook.worksheets.getItem(HISTORY_SHEET);
 
-            // Przesunięcie historii w dół.
-            sheet.getRange("B6").insert(
+            const undoData = {
+
+                column: column,
+
+                input: input.values[0][0],
+
+                highest: stats.values[0][0],
+
+                lowest: stats.values[1][0],
+
+                history: history.values.map(row => row[0])
+
+            };
+
+            const undoRange =
+                historySheet.getRange("A1:A" + (MAX_HISTORY * 2 + 1));
+
+            undoRange.load("values");
+
+            await context.sync();
+
+            const stored = undoRange.values;
+
+            let records = [];
+
+            for (let i = 1; i < stored.length; i++) {
+
+                if (stored[i][0]) {
+
+                    try {
+                        records.push(JSON.parse(stored[i][0]));
+                    } catch(e) {}
+                }
+
+            }
+
+            records.push(undoData);
+
+            if (records.length > MAX_HISTORY) {
+
+                records = records.slice(-MAX_HISTORY);
+
+            }
+
+            undoRange.clear(Excel.ClearApplyTo.contents);
+
+            historySheet.getRange("A1").values =
+                [["GTA_UNDO_HISTORY"]];
+
+            if (records.length > 0) {
+
+                historySheet.getRange(
+                    "A2:A" + (records.length + 1)
+                ).values = records.map(record => [
+                    JSON.stringify(record)
+                ]);
+
+            }
+
+            await context.sync();
+
+            // Przesunięcie historii wyników.
+
+            sheet.getRange(column + "6").insert(
                 Excel.InsertShiftDirection.down
             );
 
             await context.sync();
 
-            // Nowy wynik na początku historii.
-            sheet.getRange("B6").values = [[result]];
+            // Zapis nowego wyniku.
 
-            // Aktualizacja najwyższego wyniku.
-            sheet.getRange("B2").values = [[
+            sheet.getRange(column + "6").values =
+                [[result]];
+
+            // Aktualizacja rekordu.
+
+            const highest = stats.values[0][0];
+
+            sheet.getRange(column + "2").values = [[
+
                 typeof highest === "number"
                     ? Math.max(highest, result)
                     : result
+
             ]];
 
-            // Aktualizacja najniższego wyniku.
-            sheet.getRange("B3").values = [[
+            // Aktualizacja minimum.
+
+            const lowest = stats.values[1][0];
+
+            sheet.getRange(column + "3").values = [[
+
                 typeof lowest === "number"
                     ? Math.min(lowest, result)
                     : result
+
             ]];
 
-            // Wyczyszczenie pola wpisywania.
-            sheet.getRange("B5").clear(
+            // Czyszczenie pola wpisywania.
+
+            sheet.getRange(column + "5").clear(
                 Excel.ClearApplyTo.contents
             );
 
-            // Powrót kursorem do B5.
-            sheet.getRange("B5").select();
+            sheet.getRange(column + "5").select();
 
             await context.sync();
 
         });
 
         status.innerText =
-            "🟢 Zapisano wynik: " + result;
+            "🟢 Zapisano wynik: " + column + " – " + event.address;
 
     } catch(error) {
 
         status.innerText =
             "Błąd zapisu: " + error.message;
+
+        console.error(error);
+
+    } finally {
+
+        processing = false;
+
+    }
+
+}
+
+
+async function undoLastAction() {
+
+    if (processing) return;
+
+    processing = true;
+
+    try {
+
+        await Excel.run(async function(context) {
+
+            const sheet =
+                context.workbook.worksheets.getItem("GTA");
+
+            const historySheet =
+                context.workbook.worksheets.getItem(HISTORY_SHEET);
+
+            const undoRange =
+                historySheet.getRange("A1:A" + (MAX_HISTORY * 2 + 1));
+
+            undoRange.load("values");
+
+            await context.sync();
+
+            const stored = undoRange.values;
+
+            let records = [];
+
+            for (let i = 1; i < stored.length; i++) {
+
+                if (stored[i][0]) {
+
+                    try {
+                        records.push(JSON.parse(stored[i][0]));
+                    } catch(e) {}
+
+                }
+
+            }
+
+            if (records.length === 0) {
+
+                status.innerText =
+                    "Nie ma operacji do cofnięcia.";
+
+                return;
+
+            }
+
+            const last = records.pop();
+
+            const column = last.column;
+
+            // Przywrócenie historii.
+
+            const history = sheet.getRange(
+                column + "6:" + column + "1000"
+            );
+
+            history.clear(Excel.ClearApplyTo.contents);
+
+            const oldHistory = last.history
+                .filter(value => value !== null && value !== "");
+
+            if (oldHistory.length > 0) {
+
+                sheet.getRange(
+                    column + "6:" +
+                    column + (5 + oldHistory.length)
+                ).values = oldHistory.map(value => [value]);
+
+            }
+
+            // Przywrócenie statystyk.
+
+            sheet.getRange(column + "2").values =
+                [[last.highest]];
+
+            sheet.getRange(column + "3").values =
+                [[last.lowest]];
+
+            // Przywrócenie pola wpisywania.
+
+            sheet.getRange(column + "5").values =
+                [[last.input]];
+
+            // Aktualizacja historii cofania.
+
+            undoRange.clear(Excel.ClearApplyTo.contents);
+
+            historySheet.getRange("A1").values =
+                [["GTA_UNDO_HISTORY"]];
+
+            if (records.length > 0) {
+
+                historySheet.getRange(
+                    "A2:A" + (records.length + 1)
+                ).values = records.map(record => [
+                    JSON.stringify(record)
+                ]);
+
+            }
+
+            await context.sync();
+
+            sheet.getRange(column + "5").select();
+
+            status.innerText =
+                "↩ Cofnięto ostatni zapis w kolumnie " + column + ".";
+
+        });
+
+    } catch(error) {
+
+        status.innerText =
+            "Błąd cofania: " + error.message;
 
         console.error(error);
 
