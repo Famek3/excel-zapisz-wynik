@@ -36,17 +36,9 @@ button:disabled {
     cursor: not-allowed;
 }
 
-#start {
-    background: #217346;
-}
-
-#stop {
-    background: #c62828;
-}
-
-#undo {
-    background: #1565c0;
-}
+#start { background: #217346; }
+#stop { background: #c62828; }
+#undo { background: #1565c0; }
 
 #status {
     margin-top: 15px;
@@ -54,6 +46,15 @@ button:disabled {
     background: #eee;
     border-radius: 5px;
     line-height: 1.5;
+}
+
+#version {
+    margin-top: 20px;
+    padding-top: 10px;
+    border-top: 1px solid #ddd;
+    text-align: center;
+    font-size: 11px;
+    color: #888;
 }
 </style>
 </head>
@@ -68,11 +69,25 @@ button:disabled {
 
 <div id="status">Uruchamianie dodatku...</div>
 
+<div id="version"></div>
+
 <script>
+
+// =====================================
+// USTAWIENIA DODATKU
+// =====================================
+
+// Tutaj zmieniasz numer wersji.
+
+const ADDON_VERSION = "1.0";
+
+// =====================================
+
+document.getElementById("version").innerText =
+    "GTA – Wersja " + ADDON_VERSION;
 
 let enabled = false;
 let processing = false;
-let gtaSheet = null;
 
 const status = document.getElementById("status");
 const startButton = document.getElementById("start");
@@ -118,7 +133,7 @@ Office.onReady(async function(info) {
 
             const workbook = context.workbook;
 
-            gtaSheet = workbook.worksheets.getItem("GTA");
+            const gtaSheet = workbook.worksheets.getItem("GTA");
 
             let historySheet =
                 workbook.worksheets.getItemOrNullObject(HISTORY_SHEET);
@@ -186,8 +201,9 @@ async function handleChange(event) {
 
         await Excel.run(async function(context) {
 
-            const sheet =
-                context.workbook.worksheets.getItem("GTA");
+            const workbook = context.workbook;
+
+            const sheet = workbook.worksheets.getItem("GTA");
 
             const input = sheet.getRange(column + "5");
 
@@ -215,24 +231,10 @@ async function handleChange(event) {
             }
 
             const historySheet =
-                context.workbook.worksheets.getItem(HISTORY_SHEET);
-
-            const undoData = {
-
-                column: column,
-
-                input: input.values[0][0],
-
-                highest: stats.values[0][0],
-
-                lowest: stats.values[1][0],
-
-                history: history.values.map(row => row[0])
-
-            };
+                workbook.worksheets.getItem(HISTORY_SHEET);
 
             const undoRange =
-                historySheet.getRange("A1:A" + (MAX_HISTORY * 2 + 1));
+                historySheet.getRange("A1:A" + (MAX_HISTORY + 1));
 
             undoRange.load("values");
 
@@ -249,9 +251,22 @@ async function handleChange(event) {
                     try {
                         records.push(JSON.parse(stored[i][0]));
                     } catch(e) {}
+
                 }
 
             }
+
+            const undoData = {
+
+                column: column,
+
+                highest: stats.values[0][0],
+
+                lowest: stats.values[1][0],
+
+                history: history.values.map(row => row[0])
+
+            };
 
             records.push(undoData);
 
@@ -278,20 +293,14 @@ async function handleChange(event) {
 
             await context.sync();
 
-            // Przesunięcie historii wyników.
-
             sheet.getRange(column + "6").insert(
                 Excel.InsertShiftDirection.down
             );
 
             await context.sync();
 
-            // Zapis nowego wyniku.
-
             sheet.getRange(column + "6").values =
                 [[result]];
-
-            // Aktualizacja rekordu.
 
             const highest = stats.values[0][0];
 
@@ -303,8 +312,6 @@ async function handleChange(event) {
 
             ]];
 
-            // Aktualizacja minimum.
-
             const lowest = stats.values[1][0];
 
             sheet.getRange(column + "3").values = [[
@@ -314,8 +321,6 @@ async function handleChange(event) {
                     : result
 
             ]];
-
-            // Czyszczenie pola wpisywania.
 
             sheet.getRange(column + "5").clear(
                 Excel.ClearApplyTo.contents
@@ -328,7 +333,7 @@ async function handleChange(event) {
         });
 
         status.innerText =
-            "🟢 Zapisano wynik: " + column + " – " + event.address;
+            "🟢 Zapisano wynik: " + column + ".";
 
     } catch(error) {
 
@@ -356,14 +361,15 @@ async function undoLastAction() {
 
         await Excel.run(async function(context) {
 
-            const sheet =
-                context.workbook.worksheets.getItem("GTA");
+            const workbook = context.workbook;
+
+            const sheet = workbook.worksheets.getItem("GTA");
 
             const historySheet =
-                context.workbook.worksheets.getItem(HISTORY_SHEET);
+                workbook.worksheets.getItem(HISTORY_SHEET);
 
             const undoRange =
-                historySheet.getRange("A1:A" + (MAX_HISTORY * 2 + 1));
+                historySheet.getRange("A1:A" + (MAX_HISTORY + 1));
 
             undoRange.load("values");
 
@@ -398,8 +404,6 @@ async function undoLastAction() {
 
             const column = last.column;
 
-            // Przywrócenie historii.
-
             const history = sheet.getRange(
                 column + "6:" + column + "1000"
             );
@@ -418,20 +422,17 @@ async function undoLastAction() {
 
             }
 
-            // Przywrócenie statystyk.
-
             sheet.getRange(column + "2").values =
                 [[last.highest]];
 
             sheet.getRange(column + "3").values =
                 [[last.lowest]];
 
-            // Przywrócenie pola wpisywania.
+            // Po cofnięciu pole wpisywania jest zawsze puste.
 
-            sheet.getRange(column + "5").values =
-                [[last.input]];
-
-            // Aktualizacja historii cofania.
+            sheet.getRange(column + "5").clear(
+                Excel.ClearApplyTo.contents
+            );
 
             undoRange.clear(Excel.ClearApplyTo.contents);
 
@@ -453,7 +454,8 @@ async function undoLastAction() {
             sheet.getRange(column + "5").select();
 
             status.innerText =
-                "↩ Cofnięto ostatni zapis w kolumnie " + column + ".";
+                "↩ Cofnięto zapis w kolumnie " + column +
+                ". Pole wpisywania zostało wyczyszczone.";
 
         });
 
